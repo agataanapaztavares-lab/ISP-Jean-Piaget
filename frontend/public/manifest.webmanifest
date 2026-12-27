@@ -1,0 +1,13 @@
+{
+  "name": "ISP Jean Piaget de Benguela — RH",
+  "short_name": "ISP RH",
+  "description": "Plataforma institucional de Gestão de Recursos Humanos",
+  "lang": "pt-AO",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f3f6fa",
+  "theme_color": "#103b67",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

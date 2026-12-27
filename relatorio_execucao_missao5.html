@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<title>Relatório de Execução — Missão 5</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; margin: 2rem; background: #ffffff; color: #000000; font-size: 16px; }
+  h1 { color: #000000; }
+  h2 { color: #000000; border-bottom: 2px solid #000000; padding-bottom: 4px; }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 1.5rem; }
+  th, td { border: 1px solid #bbb; padding: 8px 10px; text-align: left; font-size: 16px; }
+  th { background: #f0f0f0; }
+  .ok { color: #1a7f37; font-weight: 600; }
+  .warn { color: #9a6700; font-weight: 600; }
+  .fix { background: #fff8e1; padding: 10px; border-left: 4px solid #9a6700; }
+</style>
+</head>
+<body>
+<h1>Relatório de Execução — Missão 5 (ISP Piaget de Benguela)</h1>
+<p>Data da execução: 27/12/2026</p>
+
+<h2>1. Sequência executada</h2>
+<table>
+  <tr><th>Passo</th><th>Comando / Ação</th><th>Resultado</th></tr>
+  <tr><td>1</td><td><code>alembic upgrade head</code> (backend)</td><td>✅ Migrações aplicadas; head: <code>e175532bd47d</code> (migração M4)</td></tr>
+  <tr><td>2</td><td><code>python -m app.cli seed-m4</code></td><td>ℹ️ "Dados M4 já existem; seed ignorado" (dados já presentes)</td></tr>
+  <tr><td>3</td><td><code>pytest -q</code> (backend)</td><td>✅ 24 passed, 3 skipped (testes M5 exigem <code>ISP_RH_TEST_PG_URL</code>)</td></tr>
+  <tr><td>4</td><td><code>python -m app.cli backup</code> + <code>backup-verify</code></td><td>✅ Backup criado (<code>isp_rh_20261227_095753.enc</code>); verificação: integridade=ok, bytes=409,600, tabelas=25</td></tr>
+  <tr><td>5</td><td><code>npm test</code> e <code>npm run build</code> (frontend)</td><td>✅ Vitest: 2 passed; build Vite concluído (48 módulos)</td></tr>
+  <tr><td>6</td><td>Arrancar servidor uvicorn (127.0.0.1:8000)</td><td>ℹ️ Porta 8000 já ocupada; health check <code>GET /api/health</code> → 200 OK</td></tr>
+</table>
+
+<h2>2. Correção aplicada no código</h2>
+<div class="fix">
+<p><strong>Arquivo:</strong> <code>backend/tests/test_postgres_m5.py</code> (linha 15)</p>
+<p>Antes: <code>PG_URL = os.environ["ISP_RH_TEST_PG_URL"]</code> — causava <code>KeyError</code> durante a coleta dos testes, impedindo a execução de todo o conjunto.</p>
+<p>Depois: <code>PG_URL = os.environ.get("ISP_RH_TEST_PG_URL")</code> — os testes do M5 passam a ser <em>skipped</em> (skipif) quando a variável não está definida, e a coleta passa a funcionar (24 passed, 3 skipped).</p>
+</div>
+
+<h2>3. Observações</h2>
+<ul>
+<li>Los 3 testes do M5 (<code>test_postgres_m5.py</code>) só são executados quando <code>ISP_RH_TEST_PG_URL</code> está definido (PostgreSQL real).</li>
+<li>A BD online (PostgreSQL) requer credenciais do titular da conta (Render/Neon/Supabase).</li>
+<li>Backend disponível em <code>http://127.0.0.1:8000</code>; credenciais de demonstração: <code>admin</code> / <code>DemoISP2026!Ficticio</code>.</li>
+<li>Bases locais: SQLite em desenvolvimento; PostgreSQL via <code>ISP_RH_DATABASE_URL</code>.</li>
+</ul>
+
+<h2>4. Passos manuais sugeridos (Missão 3/4)</h2>
+<ol>
+<li>Abrir «Pesquisa e filtros»: combinar nome, número interno, BI (com permissão), departamento, categoria, situação e modalidade; ordenar, paginar e exportar CSV.</li>
+<li>Abrir «Ficha» de um trabalhador: revisar groups A–D, editar (movimentos automáticos), carregar fotografia e documentos, gerar PDF do relatório individual.</li>
+<li>Verificar «Painel» e alertas (valores vindos do SQL, janela de 30 dias).</li>
+<li>Missão 4: configurar MFA TOTP e revogar uma sessão; submeter e aprovar pedido de férias (Chefe → RH → Direcção); exportar relatórios agregados (JSON/CSV/XLSX/PDF).</li>
+<li>Backups cifrados: <code>python -m app.cli backup</code>, <code>backup-verify</code> e <code>restore</code>.</li>
+</ol>
+<h2>5. Preparação do deploy online (Render Postgres + Docker)</h2>
+<ul>
+<li><code>Dockerfile</code> (raiz): stage 1 compila a PWA (node:22-alpine, <code>npm ci</code> + <code>npm run build</code>); stage 2 instala <code>backend/requirements.txt</code> e copia o código; o comando inicial aplica <code>alembic upgrade head</code> e sobe o uvicorn.</li>
+<li><code>render.yaml</code>: Blueprint Render com base de dados <code>isp-rh-db</code> (Render Postgres, free) e serviço web Docker <code>isp-rh</code> (<code>dockerfilePath: ./Dockerfile</code>, health check <code>/api/health</code>); <code>ISP_RH_DATABASE_URL</code> ligada ao banco via <code>fromDatabase</code>; env vars: <code>ISP_RH_JWT_SECRET</code> (<code>generateValue: true</code>), <code>ISP_RH_ENVIRONMENT=production</code>, <code>ISP_RH_TIMEZONE=Africa/Luanda</code>.</li>
+<li><code>install.ps1</code> (raiz): script PowerShell que cria a venv (se necessário), instala as dependências do backend e compila o frontend.</li>
+<li><code>.dockerignore</code>: exclui <code>node_modules</code>, <code>__pycache__</code>, <code>backend/data</code>, <code>backend/storage</code>, <code>frontend/dist</code>.</li>
+<li><code>backend/app/config.py</code>: aceita <code>postgresql://...</code> e converte automaticamente para <code>postgresql+psycopg://...</code> (sem necessidade de conversão manual da connection string).</li>
+<li><code>docs/DEPLOY_RENDER.md</code>: passo a passo Render Postgres + Docker, seeds opcionais e sincronização do PC local com <code>VITE_API_URL</code>.</li>
+</ul>
+</body>
+</html>

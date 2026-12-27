@@ -1,0 +1,8 @@
+{
+  "created_at": "2026-12-27T09:57:53.398804+00:00",
+  "database_type": "sqlite",
+  "sha256_ciphertext": "0b5a0562cb53079b0fbc09be1b0df370f088b3a9d16e400ffdfae342d7869da8",
+  "plain_bytes": 409600,
+  "cipher_bytes": 36876,
+  "file": "C:\\Users\\Melas\\Documents\\Desenvolvimento\\ISP_Piaget_RH\\backend\\data\\backups\\isp_rh_20261227_095753.enc"
+}

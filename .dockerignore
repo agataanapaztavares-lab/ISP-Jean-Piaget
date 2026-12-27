@@ -1,0 +1,8 @@
+# Evitar copiar node_modules, caches, dados locais e builds já existentes
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+backend/data
+backend/storage
+frontend/dist
+.git
