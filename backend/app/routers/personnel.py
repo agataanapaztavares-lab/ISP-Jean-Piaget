@@ -26,6 +26,7 @@ from ..deps import (
     has_action, has_bank_access, has_salary_access, has_sensitive_access, log_sensitive_read,
     model_to_dict, require_license, require_perm, serialize, utcnow,
 )
+from ..export_utils import csv_safe
 from ..models import (
     DOCUMENT_TYPES, MOVEMENT_TYPES, REQUIRED_DOC_TYPES, BANK_FIELDS as MODEL_BANK_FIELDS,
     AcademicQualification, Contract, Department, DocumentAsset, ProfessionalTraining,
@@ -36,6 +37,8 @@ from ..personnel import (
     doc_expiry_state, luanda_today, missing_doc_types, record_movement, situation_text,
 )
 from ..schemas import MovementIn, WorkerDocumentUpdateIn, WorkerIn, WorkerUpdateIn
+from ..storage import get_storage
+from ..upload_validation import IMAGE_CONTENT_TYPES, validate_upload_content
 
 router = APIRouter(prefix="/api", tags=["personnel"])
 
@@ -246,7 +249,7 @@ def export_workers(
     writer = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore")
     writer.writeheader()
     for r in rows:
-        writer.writerow({c: ("" if r.get(c) is None else r.get(c)) for c in columns})
+        writer.writerow({c: csv_safe(r.get(c)) for c in columns})
     return Response(content=("\ufeff" + buf.getvalue()).encode("utf-8"),
                     media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="trabalhadores.csv"'})
@@ -294,6 +297,8 @@ def update_worker(
     _assert_unique(db, data, exclude_id=worker.id)
     if "department_id" in data:
         check_department_access(db, user, "workers", "update", data["department_id"])
+        if db.get(Department, data["department_id"]) is None:
+            raise HTTPException(status_code=422, detail="Departamento inexistente")
     before = model_to_dict(worker)
     before_situation = situation_text(db, worker)
     fields = _model_fields(Worker)
@@ -399,18 +404,20 @@ async def upload_photo(
 ):
     user = ctx[0]
     worker = _get_worker(db, user, worker_id)
-    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+    if file.content_type not in IMAGE_CONTENT_TYPES:
         raise HTTPException(status_code=415, detail="Apenas JPEG, PNG ou WebP")
     content = await file.read()
     if not content or len(content) > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Ficheiro vazio ou acima de 10 MB")
+    if not validate_upload_content(content, file.content_type):
+        raise HTTPException(status_code=415, detail="Conteúdo do ficheiro não corresponde ao tipo declarado")
     digest = hashlib.sha256(content).hexdigest()
     asset = db.execute(select(DocumentAsset).where(DocumentAsset.sha256 == digest)).scalar_one_or_none()
     if asset is None:
-        (STORAGE_DIR / digest).write_bytes(content)
+        storage_key = get_storage(default_root=STORAGE_DIR).put(digest, content, file.content_type)
         asset = DocumentAsset(sha256=digest, filename=(file.filename or "fotografia")[:255],
                               content_type=file.content_type, size_bytes=len(content),
-                              storage_key=digest, sensitive=False, uploaded_by=user.id)
+                              storage_key=storage_key, sensitive=False, uploaded_by=user.id)
         db.add(asset)
         db.flush()
     before = model_to_dict(worker)

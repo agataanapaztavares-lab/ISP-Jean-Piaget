@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session
 from ..audit import record_audit
 from ..crud import create_entity, delete_entity, get_entity, list_entities, update_entity
 from ..database import get_db
-from ..deps import client_info, model_to_dict, require_perm, utcnow
-from ..models import Worker, WorkerMovement
+from ..deps import (
+    allowed_department_ids, client_info, get_user_permission, model_to_dict, require_perm,
+    serialize, utcnow,
+)
+from ..models import Department, Sector, Worker, WorkerMovement
 from ..schemas import (
     AcademicQualificationIn, CatalogIn, CatalogUpdateIn, ContractIn, MovementIn,
     ProfessionalTrainingIn, TeachingAssignmentIn, WorkerIn, WorkerUpdateIn,
@@ -117,6 +120,21 @@ def transfer_worker(
     worker = db.get(Worker, worker_id)
     if worker is None or worker.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Trabalhador não encontrado")
+    perm = get_user_permission(db, actor, "workers", "update")
+    allowed = allowed_department_ids(db, actor, perm)
+    if allowed is not None and worker.department_id not in allowed:
+        raise HTTPException(status_code=403, detail="Acesso restrito por departamento")
+    if worker.employment_status == "ceased":
+        raise HTTPException(status_code=409, detail="Não é possível transferir um vínculo cessado")
+    target_dep = db.get(Department, to_department_id)
+    if target_dep is None or target_dep.deleted_at is not None:
+        raise HTTPException(status_code=422, detail="Departamento de destino inexistente")
+    if allowed is not None and to_department_id not in allowed:
+        raise HTTPException(status_code=403, detail="Departamento de destino fora do âmbito autorizado")
+    if to_sector_id is not None:
+        sector = db.get(Sector, to_sector_id)
+        if sector is None or sector.deleted_at is not None or sector.department_id != to_department_id:
+            raise HTTPException(status_code=422, detail="Sector de destino inválido para o departamento")
     before = model_to_dict(worker)
     from_department_id, from_sector_id = worker.department_id, worker.sector_id
     worker.department_id = to_department_id
@@ -124,8 +142,6 @@ def transfer_worker(
         worker.sector_id = to_sector_id
     if job_function is not None:
         worker.job_function = job_function
-    if worker.employment_status == "ceased":
-        raise HTTPException(status_code=409, detail="Não é possível transferir um vínculo cessado")
     worker.version += 1
     worker.updated_at = utcnow()
     movement = WorkerMovement(
@@ -152,4 +168,4 @@ def transfer_worker(
     record_audit(db, actor=actor, action="workers.transfer", module="workers", entity_type="Worker",
                  entity_id=worker.id, before=before, after=model_to_dict(worker), device_id=dev, ip_address=ip)
     db.commit()
-    return {"worker": model_to_dict(worker), "movement": model_to_dict(movement)}
+    return {"worker": serialize(db, actor, "workers", worker), "movement": model_to_dict(movement)}

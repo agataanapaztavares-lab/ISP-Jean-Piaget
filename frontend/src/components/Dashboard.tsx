@@ -4,7 +4,7 @@ import type { AlertsData, DashboardData } from '../types';
 import type { PageId } from './Layout';
 
 export function Dashboard({ setPage }: { setPage: (p: PageId) => void }) {
-  const { custom, list, auth, pendingCount, lastSync, online, storeMode, setNotice } = useApp();
+  const { custom, list, auth, pendingCount, lastSync, online, storeMode, setNotice, can } = useApp();
   const [dash, setDash] = useState<DashboardData | null>(null);
   const [alerts, setAlerts] = useState<AlertsData | null>(null);
   const [localCounts, setLocalCounts] = useState<{ workers: number; contracts: number; docs: number }>({ workers: 0, contracts: 0, docs: 0 });
@@ -78,9 +78,9 @@ export function Dashboard({ setPage }: { setPage: (p: PageId) => void }) {
           <li>Última sincronização: <b>{lastSync ? `${new Date(lastSync.at).toLocaleString('pt-AO')} (${lastSync.pushed} enviadas / ${lastSync.pulled} recebidas)` : '—'}</b></li>
         </ul>
         <div className="row-actions">
-          <button className="btn primary" onClick={() => setPage('search')}>Pesquisar trabalhadores</button>
-          <button className="btn" onClick={() => setPage('workers')}>Lista de trabalhadores</button>
-          <button className="btn" onClick={() => setPage('teaching_assignments')}>Docência transversal</button>
+          {can('workers', 'read') && <button className="btn primary" onClick={() => setPage('search')}>Pesquisar trabalhadores</button>}
+          {can('workers', 'read') && <button className="btn" onClick={() => setPage('workers')}>Lista de trabalhadores</button>}
+          {can('teaching_assignments', 'read') && <button className="btn" onClick={() => setPage('teaching_assignments')}>Docência transversal</button>}
           {auth?.user.is_superadmin && <button className="btn" onClick={() => setPage('permissions')}>Gerir Permissões</button>}
         </div>
       </section>

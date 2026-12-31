@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -34,6 +35,15 @@ def _dummy_request():
 STEP_STATUS = {"chief": "pending_chief", "rh": "pending_rh", "direction": "pending_direction"}
 STEP_FIELD = {"chief": "chief_decision", "rh": "rh_decision", "direction": "direction_decision"}
 WORKDAYS = 0  # segunda=0 .. sexta=4
+
+
+def _validate(schema, payload: dict) -> dict:
+    try:
+        return schema.model_validate(payload).model_dump()
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=[
+            {"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()
+        ]) from exc
 
 
 def _get_worker(db: Session, user, worker_id: str) -> Worker:
@@ -104,7 +114,7 @@ def create_schedule(
 ):
     from ..crud import _model_fields
     user = ctx[0]
-    data = WorkScheduleIn.model_validate(payload).model_dump()
+    data = _validate(WorkScheduleIn, payload)
     worker = _get_worker(db, user, data["worker_id"])
     check_department_access(db, user, "schedules", "create", worker.department_id)
     # Encerrar horários anteriores activos do mesmo dia (preserva histórico)
@@ -176,7 +186,11 @@ def create_leave_request(
     db: Session = Depends(get_db),
 ):
     user = ctx[0]
-    data = LeaveRequestIn.model_validate(payload).model_dump()
+    data = _validate(LeaveRequestIn, payload)
+    today = luanda_today()
+    allowed_years = {today.year, data["start_date"].year, data["end_date"].year}
+    if data["reference_year"] not in allowed_years:
+        raise HTTPException(status_code=422, detail="Ano de referência incompatível com o período solicitado")
     worker = _get_worker(db, user, data["worker_id"])
     check_department_access(db, user, "leave", "create", worker.department_id)
     days = _business_days(data["start_date"], data["end_date"])
@@ -221,7 +235,7 @@ def decide_leave_request(
     db: Session = Depends(get_db),
 ):
     user = ctx[0]
-    data = LeaveDecisionIn.model_validate(payload).model_dump()
+    data = _validate(LeaveDecisionIn, payload)
     obj = db.get(LeaveRequest, request_id)
     if obj is None or obj.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Pedido não encontrado")
@@ -284,7 +298,7 @@ def upsert_pedagogical(
     db: Session = Depends(get_db),
 ):
     user = ctx[0]
-    data = PedagogicalRecordIn.model_validate(payload).model_dump()
+    data = _validate(PedagogicalRecordIn, payload)
     worker = _get_worker(db, user, data["worker_id"])
     check_department_access(db, user, "pedagogical", "create", worker.department_id)
     obj = db.execute(select(PedagogicalRecord).where(PedagogicalRecord.worker_id == worker.id)).scalar_one_or_none()

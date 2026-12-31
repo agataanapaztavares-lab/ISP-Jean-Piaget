@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +16,7 @@ from .database import Base, SessionLocal, engine
 from .models import User
 from .routers import (
     aggregate_reports, auth, audit_router, documents, entities, licenses,
-    personnel, sync, timekeeping, users,
+    personnel, schedule_presets, sync, timekeeping, users,
 )
 from .security import bootstrap_token_path, get_or_create_bootstrap_token
 
@@ -30,9 +30,12 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         count = db.execute(select(func.count(User.id))).scalar_one()
         if count == 0:
-            token = get_or_create_bootstrap_token()
-            log.warning("PRIMEIRO ACESSO: sem utilizadores. Token de bootstrap em %s", bootstrap_token_path())
-            log.warning("Token de bootstrap: %s", token)
+            get_or_create_bootstrap_token()
+            log.warning(
+                "PRIMEIRO ACESSO: sem utilizadores. O token de bootstrap foi escrito em %s "
+                "e não é registado nos logs.",
+                bootstrap_token_path().name,
+            )
         else:
             path = bootstrap_token_path()
             if path.exists():
@@ -50,7 +53,7 @@ app.add_middleware(
 )
 
 # personnel antes de entities: rotas específicas (/api/workers/search, /export) precedem /{entity_id}
-for module in (auth, users, personnel, timekeeping, aggregate_reports, entities, documents, audit_router, licenses, sync):
+for module in (auth, users, personnel, timekeeping, aggregate_reports, entities, documents, audit_router, licenses, sync, schedule_presets):
     app.include_router(module.router)
 
 
@@ -69,7 +72,14 @@ if (FRONTEND_DIST / "assets").exists():
 
     @app.get("/{full_path:path}")
     def spa(full_path: str):
-        candidate = FRONTEND_DIST / full_path
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Rota de API não encontrada")
+        root = FRONTEND_DIST.resolve()
+        candidate = (root / full_path).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Recurso não encontrado") from exc
         if full_path and candidate.is_file():
             return FileResponse(candidate)
-        return FileResponse(FRONTEND_DIST / "index.html")
+        return FileResponse(root / "index.html")

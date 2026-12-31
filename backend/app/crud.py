@@ -43,10 +43,10 @@ def _department_of(db: Session, entity: str, obj: Any, data: dict | None = None)
         worker_id = (data or {}).get("worker_id") or getattr(obj, "worker_id", None)
         worker = db.get(Worker, worker_id) if worker_id else None
         return worker.department_id if worker else None
+    if data is not None and "department_id" in data:
+        return data["department_id"]
     if hasattr(obj, "department_id"):
         return getattr(obj, "department_id")
-    if data and "department_id" in data:
-        return data["department_id"]
     return None
 
 

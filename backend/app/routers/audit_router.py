@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..audit import verify_audit_chain
 from ..database import get_db
-from ..deps import model_to_dict, require_perm
-from ..models import AuditEvent, Permission
+from ..deps import get_user_permission, model_to_dict, require_perm
+from ..models import AuditEvent
 
 router = APIRouter(prefix="/api/audit", tags=["audit"])
 
@@ -16,9 +16,7 @@ router = APIRouter(prefix="/api/audit", tags=["audit"])
 def _assert_audit_access(user, db: Session):
     if user.is_superadmin:
         return
-    perm = db.execute(select(Permission).where(
-        Permission.user_id == user.id, Permission.module == "audit", Permission.action == "read"
-    )).scalar_one_or_none()
+    perm = get_user_permission(db, user, "audit", "read")
     if perm is None or perm.scope != "global":
         raise HTTPException(status_code=403, detail="Auditoria reservada ao Administrador Principal ou permissão global")
 

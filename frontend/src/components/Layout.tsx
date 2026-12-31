@@ -9,7 +9,7 @@ export type PageId =
 
 interface NavItem { id: PageId; label: string; module: string; group: string; }
 
-const NAV: NavItem[] = [
+export const NAV: NavItem[] = [
   { id: 'dashboard', label: 'Painel', module: 'workers', group: 'Geral' },
   { id: 'search', label: 'Pesquisa e filtros', module: 'workers', group: 'Pessoal' },
   { id: 'workers', label: 'Trabalhadores', module: 'workers', group: 'Pessoal' },
@@ -38,7 +38,7 @@ export function Layout({ page, setPage, children }: { page: PageId; setPage: (p:
   const [menuOpen, setMenuOpen] = useState(false);
   if (!auth) return null;
 
-  const items = NAV.filter((n) => n.id === 'dashboard' || n.id === 'sync' || can(n.module, 'read'));
+  const items = NAV.filter((n) => n.id === 'dashboard' || can(n.module, 'read'));
   const groups = Array.from(new Set(items.map((i) => i.group)));
 
   async function doSync() {
@@ -75,7 +75,8 @@ export function Layout({ page, setPage, children }: { page: PageId; setPage: (p:
           <div className="top-actions">
             <span className={`pill ${online ? 'ok' : 'off'}`}>{online ? '● Online' : '● Offline'}</span>
             {pendingCount > 0 && <span className="pill warn">{pendingCount} pendente(s)</span>}
-            <button className="btn light" onClick={() => void doSync()} disabled={busy || !online}>{busy ? 'A sincronizar…' : 'Sincronizar agora'}</button>
+            {can('sync', 'read') && <button className="btn light" onClick={() => void doSync()} disabled={busy || !online}>{busy ? 'A sincronizar…' : 'Sincronizar agora'}</button>}
+            <button className="btn danger" onClick={() => void logout()}>Terminar sessão</button>
             <span className="user-chip">{auth.user.full_name} {auth.user.is_superadmin ? '· Admin Principal' : ''}</span>
           </div>
         </header>

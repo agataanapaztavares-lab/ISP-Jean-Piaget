@@ -55,7 +55,7 @@ export function UsersScreen() {
 }
 
 export function PermissionsScreen() {
-  const { custom, setNotice } = useApp();
+  const { custom, setNotice, refreshMe } = useApp();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [perms, setPerms] = useState<PermRow[]>([]);
   const [catalog, setCatalog] = useState<{ modules: string[]; actions: string[]; scopes: string[] }>({ modules: [], actions: [], scopes: [] });
@@ -76,6 +76,7 @@ export function PermissionsScreen() {
       await custom('/api/permissions', 'POST', form);
       setNotice({ kind: 'ok', text: 'Permissão atribuída e auditada.' });
       await load();
+      await refreshMe();
     } catch (err) { setNotice({ kind: 'err', text: String(err) }); }
   }
 
@@ -83,6 +84,7 @@ export function PermissionsScreen() {
     try {
       await custom('/api/permissions', 'DELETE', { user_id: p.user_id, module: p.module, action: p.action, scope_key: p.scope_key });
       await load();
+      await refreshMe();
     } catch (err) { setNotice({ kind: 'err', text: String(err) }); }
   }
 

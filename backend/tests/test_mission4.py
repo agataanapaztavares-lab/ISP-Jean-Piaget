@@ -188,8 +188,15 @@ def test_aggregate_reports_formats_filters_and_permissions(client, admin_token):
     assert limited["summary"]["sensitive_included"] is False and limited["summary"]["bank_included"] is False
 
 
-def test_encrypted_backup_integrity_and_restore(client, admin_token, tmp_path, db_engine):
+def test_encrypted_backup_integrity_and_restore(client, admin_token, tmp_path, db_engine, monkeypatch):
     import sqlite3
+    from sqlalchemy.orm import sessionmaker
+    from app import backup as backup_module
+
+    # Isola a auditoria dos backups na base temporária do teste (nunca na base de desenvolvimento/produção)
+    test_session = sessionmaker(bind=db_engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    monkeypatch.setattr(backup_module, "SessionLocal", test_session)
+
     h = auth(admin_token)
     dep, w = _dep_worker(client, admin_token)
     source = Path(str(db_engine.url).split("sqlite:///", 1)[1])

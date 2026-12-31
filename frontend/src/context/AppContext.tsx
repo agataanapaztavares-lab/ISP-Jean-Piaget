@@ -132,7 +132,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [applyTokens]);
 
   const logout = useCallback(async () => {
-    try { await api.post('/api/auth/logout', {}); } catch { /* logout local mesmo offline */ }
+    try {
+      const tokens = loadTokens();
+      // Envia o refresh token para que o servidor revogue a sessão mesmo
+      // se o access token já tiver expirado.
+      await api.post('/api/auth/logout', tokens?.refresh_token ? { refresh_token: tokens.refresh_token } : {});
+    } catch { /* logout local mesmo offline */ }
     saveTokens(null);
     setAuth(null);
     setConflicts([]);
@@ -156,11 +161,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [store, auth, refreshMe]);
 
-  // Sincronização automática ao autenticar e ao recuperar ligação
+  // Sincronização automática ao autenticar e ao recuperar ligação (apenas com permissão de sincronização)
+  const canSync = Boolean(auth && (auth.user.is_superadmin || auth.permissions.some((p) => p.module === 'sync' && p.action === 'read')));
   useEffect(() => {
-    if (ready && auth && online && store) void sync();
+    if (ready && auth && online && store && canSync) void sync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, auth?.user.id, online, store]);
+  }, [ready, auth?.user.id, canSync, online, store]);
 
   const can = useCallback((module: string, action: string): boolean => {
     if (!auth) return false;

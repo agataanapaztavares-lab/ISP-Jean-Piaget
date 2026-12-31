@@ -21,6 +21,7 @@ from ..database import get_db
 from ..deps import (
     client_info, has_bank_access, has_sensitive_access, require_perm, serialize, utcnow,
 )
+from ..export_utils import csv_safe
 from ..models import Contract
 from ..personnel import scoped_workers
 
@@ -87,7 +88,7 @@ def aggregate_report(
         w = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore")
         w.writeheader()
         for r in rows:
-            w.writerow({c: ("" if r.get(c) is None else r.get(c)) for c in columns})
+            w.writerow({c: csv_safe(r.get(c)) for c in columns})
         return Response(content=("\ufeff" + buf.getvalue()).encode("utf-8"),
                         media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="relatorio-agregado.csv"'})
@@ -97,7 +98,7 @@ def aggregate_report(
         ws.title = "Trabalhadores"
         ws.append(columns)
         for r in rows:
-            ws.append([("" if r.get(c) is None else str(r.get(c))) for c in columns])
+            ws.append([csv_safe("" if r.get(c) is None else str(r.get(c))) for c in columns])
         ws2 = wb.create_sheet("Resumo")
         ws2.append(["Indicador", "Valor"])
         for k, v in summary.items():

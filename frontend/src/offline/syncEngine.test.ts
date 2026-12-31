@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import initSqlJs from 'sql.js';
-import { applyBootstrap } from './syncEngine';
+import { applyBootstrap, syncNow } from './syncEngine';
+import { apiFetch } from '../api';
 import type { OfflineStore } from './sqlite';
-import type { EntityRecord } from '../types';
+import type { EntityRecord, SyncEventLocal } from '../types';
+
+vi.mock('../api', () => ({ apiFetch: vi.fn() }));
+const mockApiFetch = vi.mocked(apiFetch);
+
+beforeEach(() => { mockApiFetch.mockReset(); });
 
 function fakeStore(): OfflineStore & { data: Record<string, Map<string, EntityRecord>>; metaMap: Map<string, string> } {
   const data: Record<string, Map<string, EntityRecord>> = {};
@@ -52,5 +58,26 @@ describe('applyBootstrap (sync)', () => {
     expect(store.meta('cursor')).toBe('42');
     expect(store.read('departments')[0].name).toBe('Ciências e Tecnologias');
     expect(store.read('workers')[0].version).toBe(2);
+  });
+
+  it('não avança o cursor de pull com o cursor_seq do push', async () => {
+    const store = fakeStore();
+    const outbox: SyncEventLocal[] = [{
+      event_id: 'evt-local-1', entity: 'workers', operation: 'update', entity_id: 'w1',
+      base_version: 1, payload: { full_name: 'Local' }, device_id: 'dev', offline_at: '2026-12-31T10:00:00Z',
+    }];
+    const acked: string[] = [];
+    store.outbox = () => outbox;
+    store.ack = (id) => { acked.push(id); };
+    store.metaMap.set('cursor', '10');
+    mockApiFetch
+      .mockResolvedValueOnce({ results: [{ event_id: 'evt-local-1', status: 'applied', entity: 'workers', entity_id: 'w1', version: 2, cursor_seq: 99 }] })
+      .mockResolvedValueOnce({ cursor: 12, has_more: false, changes: [] });
+
+    const summary = await syncNow(store);
+    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/sync/pull?since=10&limit=200');
+    expect(store.meta('cursor')).toBe('12');
+    expect(summary.cursor).toBe(12);
+    expect(acked).toEqual(['evt-local-1']);
   });
 });

@@ -28,11 +28,13 @@ def db_session(db_engine):
 
 @pytest.fixture()
 def client(db_engine, db_session, monkeypatch, tmp_path):
-    from app.routers import auth as auth_router, documents as documents_router
+    from app.routers import auth as auth_router, documents as documents_router, personnel as personnel_router
 
     # Anexos de teste nunca são gravados no armazenamento de demonstração
-    monkeypatch.setattr(documents_router, "STORAGE_DIR", tmp_path / "storage")
-    (tmp_path / "storage").mkdir(exist_ok=True)
+    test_storage = tmp_path / "storage"
+    test_storage.mkdir(exist_ok=True)
+    monkeypatch.setattr(documents_router, "STORAGE_DIR", test_storage)
+    monkeypatch.setattr(personnel_router, "STORAGE_DIR", test_storage)
 
     # Token de bootstrap determinístico apenas no ambiente de teste
     monkeypatch.setattr(auth_router, "get_or_create_bootstrap_token", lambda: "test-bootstrap-token-123456")

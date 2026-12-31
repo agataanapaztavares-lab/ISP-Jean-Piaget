@@ -49,6 +49,8 @@ def _scope_department(db: Session, entity: str, obj: Any, data: dict | None = No
         return worker.department_id if worker else None
     if isinstance(obj, dict):
         return obj.get("department_id")
+    if data is not None and "department_id" in data:
+        return data.get("department_id")
     return getattr(obj, "department_id", None)
 
 
@@ -126,6 +128,7 @@ def pull(
         payload = json.loads(ev.payload_json) if ev.payload_json else {}
         if not _visible(db, user, ev.entity, "read", payload):
             continue
+        payload = _filter_sensitive(db, user, ev.entity, payload)
         changes.append({
             "event_id": ev.event_id,
             "cursor_seq": ev.cursor_seq,
@@ -174,6 +177,8 @@ def push(
 
         obj = db.get(model, item.entity_id) if item.entity_id else None
         payload = _filter_sensitive(db, user, item.entity, dict(item.payload))
+        if item.entity == "workers" and not user.is_superadmin and get_user_permission(db, user, "workers", "bank_update") is None:
+            payload = {k: v for k, v in payload.items() if k not in BANK_FIELDS}
         target_dep = _scope_department(db, item.entity, obj if obj is not None else payload, payload)
         if allowed is not None and target_dep not in allowed:
             results.append({"event_id": item.event_id, "status": "denied", "detail": "Âmbito departamental"})
@@ -194,7 +199,9 @@ def push(
             before = model_to_dict(obj)
             if item.operation == "update":
                 for k, v in payload.items():
-                    if hasattr(obj, k) and k not in ("id", "version", "created_at", "deleted_at", "_sensitive_masked"):
+                    if hasattr(obj, k) and k not in (
+                        "id", "version", "created_at", "updated_at", "deleted_at", "origin_node", "_sensitive_masked"
+                    ):
                         setattr(obj, k, v)
                 obj.version += 1
                 obj.updated_at = utcnow()
@@ -211,7 +218,9 @@ def push(
                 payload["id"] = item.entity_id
             payload.pop("_sensitive_masked", None)
             fields = set(model.__table__.columns.keys())
-            clean = {k: v for k, v in payload.items() if k in fields and k not in ("version", "created_at", "updated_at", "deleted_at")}
+            clean = {k: v for k, v in payload.items() if k in fields and k not in (
+                "version", "created_at", "updated_at", "deleted_at", "origin_node"
+            )}
             obj = model(**clean, origin_node=device_id)
             db.add(obj)
             db.flush()

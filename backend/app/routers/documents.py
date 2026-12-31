@@ -5,7 +5,7 @@ import hashlib
 from datetime import date
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,14 +15,12 @@ from ..crud import delete_entity
 from ..database import get_db
 from ..deps import check_department_access, client_info, model_to_dict, require_perm
 from ..models import DocumentAsset, Worker, WorkerDocument
+from ..storage import get_storage
+from ..upload_validation import DOCUMENT_CONTENT_TYPES, validate_upload_content
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
-ALLOWED_CONTENT_TYPES = {
-    "application/pdf", "image/jpeg", "image/png", "image/webp",
-    "text/plain", "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-}
+ALLOWED_CONTENT_TYPES = DOCUMENT_CONTENT_TYPES
 
 
 @router.post("/documents/upload", status_code=status.HTTP_201_CREATED)
@@ -43,18 +41,20 @@ async def upload_document(
     if worker is None or worker.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Trabalhador não encontrado")
     check_department_access(db, actor, "worker_documents", "create", worker.department_id)
+    check_department_access(db, actor, "documents", "create", worker.department_id)
     content_type = file.content_type or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=415, detail="Tipo de ficheiro não permitido")
     content = await file.read()
     if len(content) == 0 or len(content) > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Ficheiro vazio ou acima do limite de 10 MB")
+    if not validate_upload_content(content, content_type):
+        raise HTTPException(status_code=415, detail="Conteúdo do ficheiro não corresponde ao tipo declarado")
     digest = hashlib.sha256(content).hexdigest()
     asset = db.execute(select(DocumentAsset).where(DocumentAsset.sha256 == digest)).scalar_one_or_none()
     if asset is None:
-        storage_key = digest
-        target = STORAGE_DIR / storage_key
-        target.write_bytes(content)
+        storage = get_storage(default_root=STORAGE_DIR)
+        storage_key = storage.put(digest, content, content_type)
         asset = DocumentAsset(
             sha256=digest,
             filename=(file.filename or "documento")[:255],
@@ -111,14 +111,20 @@ def download_document(
                          entity_id=asset.id, device_id=dev, ip_address=ip)
             db.commit()
             raise HTTPException(status_code=403, detail="Permissão de campos sensíveis necessária")
-    path = STORAGE_DIR / asset.storage_key
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Conteúdo do anexo ausente")
+    try:
+        content = get_storage(default_root=STORAGE_DIR).get(asset.storage_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Conteúdo do anexo ausente") from exc
     dev, ip = client_info(request)
     record_audit(db, actor=actor, action="documents.download", module="documents", entity_type="DocumentAsset",
                  entity_id=asset.id, after={"sha256": asset.sha256}, device_id=dev, ip_address=ip)
     db.commit()
-    return FileResponse(path, media_type=asset.content_type, filename=asset.filename)
+    safe_name = asset.filename.replace('"', "").replace("\r", "").replace("\n", "")
+    return Response(
+        content=content,
+        media_type=asset.content_type,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
 
 
 @router.delete("/worker-documents/{doc_id}")

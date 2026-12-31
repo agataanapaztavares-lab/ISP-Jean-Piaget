@@ -240,9 +240,9 @@ def build_individual_report(db: Session, user, worker: Worker, request: Request)
     quals = db.execute(select(AcademicQualification).where(AcademicQualification.worker_id == worker.id, AcademicQualification.deleted_at.is_(None))).scalars()
     trainings = db.execute(select(ProfessionalTraining).where(ProfessionalTraining.worker_id == worker.id, ProfessionalTraining.deleted_at.is_(None))).scalars()
     assignments = db.execute(select(TeachingAssignment).where(TeachingAssignment.worker_id == worker.id, TeachingAssignment.deleted_at.is_(None))).scalars()
-    schedules = db.execute(select(WorkSchedule).where(WorkSchedule.worker_id == worker.id, WorkSchedule.deleted_at.is_(None)).order_by(WorkSchedule.weekday)).scalars()
-    balances = db.execute(select(LeaveBalance).where(LeaveBalance.worker_id == worker.id, LeaveBalance.deleted_at.is_(None))).scalars()
-    leaves = db.execute(select(LeaveRequest).where(LeaveRequest.worker_id == worker.id, LeaveRequest.deleted_at.is_(None)).order_by(LeaveRequest.start_date)).scalars()
+    schedules = list(db.execute(select(WorkSchedule).where(WorkSchedule.worker_id == worker.id, WorkSchedule.deleted_at.is_(None)).order_by(WorkSchedule.weekday)).scalars())
+    balances = list(db.execute(select(LeaveBalance).where(LeaveBalance.worker_id == worker.id, LeaveBalance.deleted_at.is_(None))).scalars())
+    leaves = list(db.execute(select(LeaveRequest).where(LeaveRequest.worker_id == worker.id, LeaveRequest.deleted_at.is_(None)).order_by(LeaveRequest.start_date)).scalars())
     pedagogical = db.execute(select(PedagogicalRecord).where(PedagogicalRecord.worker_id == worker.id, PedagogicalRecord.deleted_at.is_(None))).scalar_one_or_none()
 
     today = luanda_today()
@@ -319,12 +319,12 @@ def build_individual_report(db: Session, user, worker: Worker, request: Request)
         "schedules_and_leave": {
             "implemented": True,
             "timezone": "Africa/Luanda",
-            "schedules": [model_to_dict(s) for s in schedules],
+            "schedules": [serialize(db, user, "work_schedules", s) for s in schedules],
             "leave_balances": [{
                 **model_to_dict(b),
                 "used_days": sum(r.days_requested for r in leaves if r.kind == "vacation" and r.status == "approved" and r.reference_year == b.reference_year),
             } for b in balances],
-            "leave_requests": [model_to_dict(r) for r in leaves],
+            "leave_requests": [serialize(db, user, "leave_requests", r) for r in leaves],
         },
         "external_delivery": {
             "implemented": False,

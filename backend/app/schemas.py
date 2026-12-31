@@ -20,6 +20,10 @@ class RefreshIn(StrictModel):
     refresh_token: str
 
 
+class LogoutIn(StrictModel):
+    refresh_token: str | None = None
+
+
 class MfaSetupIn(StrictModel):
     password: str
 
@@ -273,9 +277,12 @@ class ProfessionalTrainingIn(StrictModel):
 
 class WorkScheduleIn(StrictModel):
     worker_id: str
-    weekday: str = Field(min_length=3, max_length=20)
-    start_time: str = Field(pattern=r"^\d{2}:\d{2}$")
-    end_time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    weekday: str = Field(
+        pattern=r"^(segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|seg_sab)$",
+        max_length=20,
+    )
+    start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     break_minutes: int = Field(default=0, ge=0, le=240)
     effective_from: date
     effective_to: date | None = None

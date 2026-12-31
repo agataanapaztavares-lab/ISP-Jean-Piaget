@@ -56,9 +56,10 @@ def issue_license(
     days = payload.duration_days if payload.kind == "custom" else KIND_DAYS[payload.kind]
     if days is None:
         raise HTTPException(status_code=422, detail="Período personalizado exige duration_days")
-    # Suspender licenças activas anteriores (nunca apaga histórico nem dados)
-    for old in db.execute(select(PlatformLicense).where(PlatformLicense.status == "active")).scalars():
-        old.status = "suspended"
+    # Suspender licenças activas anteriores apenas quando a nova licença é activa
+    if payload.status == "active":
+        for old in db.execute(select(PlatformLicense).where(PlatformLicense.status == "active")).scalars():
+            old.status = "suspended"
     lic = PlatformLicense(
         kind=payload.kind,
         issued_to="ISP Jean Piaget de Benguela",

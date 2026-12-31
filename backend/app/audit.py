@@ -6,8 +6,20 @@ import json
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
+
+_AUDIT_LOCK_KEY = 728391
+_SYNC_LOCK_KEY = 728392
+
+
+def _postgres_lock(db: Session, key: int) -> None:
+    """Serializa secções críticas no PostgreSQL sem bloquear SQLite."""
+    try:
+        if db.get_bind().dialect.name == "postgresql":
+            db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+    except Exception:
+        pass
 
 from .models import AuditEvent, SyncEvent, utcnow
 
@@ -39,7 +51,11 @@ def record_audit(
     ip_address: str | None = None,
     offline_at: datetime | None = None,
 ) -> AuditEvent:
-    last = db.execute(select(AuditEvent).order_by(AuditEvent.seq.desc()).limit(1)).scalar_one_or_none()
+    _postgres_lock(db, _AUDIT_LOCK_KEY)
+    stmt = select(AuditEvent).order_by(AuditEvent.seq.desc()).limit(1)
+    if db.get_bind().dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    last = db.execute(stmt).scalar_one_or_none()
     seq = (last.seq + 1) if last else 1
     prev_hash = last.hash if last else "0" * 64
     payload = {
@@ -109,6 +125,7 @@ def verify_audit_chain(db: Session) -> tuple[bool, int, str | None]:
 
 def next_cursor_seq(db: Session) -> int:
     """Próximo número de cursor de sincronização (thread-safe ao nível da transacção)."""
-    # Bloqueio de linha no PostgreSQL evita corridas; SQLite serializa escritas.
+    # Bloqueio consultivo no PostgreSQL evita corridas; SQLite serializa escritas.
+    _postgres_lock(db, _SYNC_LOCK_KEY)
     max_seq = db.execute(select(func.max(SyncEvent.cursor_seq))).scalar()
     return (int(max_seq) + 1) if max_seq is not None else 1

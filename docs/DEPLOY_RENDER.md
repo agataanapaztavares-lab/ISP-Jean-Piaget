@@ -8,11 +8,7 @@ O PC local continua a funcionar com SQLite (desenvolvimento/offline). Para traba
 
 1. Ir a <https://render.com> e criar conta (GitHub/Google/email).
 2. **New + → Blueprint** e selecionar o repositório `ISP_Piaget_RH`.
-3. O Blueprint (`render.yaml`) cria:
-   - **Base de dados:** `isp-rh-db` (Render Postgres, free).
-   - **Serviço web:** `isp-rh` (runtime Docker, Dockerfile `./Dockerfile`), ligado à base acima.
-
-Não precisas de copiar a connection string: o Blueprint define `ISP_RH_DATABASE_URL` automaticamente a partir da propriedade `connectionString` do banco.
+3. O Blueprint (`render.yaml`) cria **apenas o serviço web** `isp-rh` (runtime Docker, `./Dockerfile`). A base `isp-rh-db` tem de já existir (criada manualmente, ver secção «Criar a base de dados manualmente»).
 
 > Nota: a connection string fornecida pelo Render usa o esquema `postgresql://...`. A aplicação aceita esse formato e converte automaticamente para `postgresql+psycopg://...` (ver `backend/app/config.py`).
 
@@ -28,10 +24,11 @@ Não precisas de copiar a connection string se usar o Blueprint (o `render.yaml`
 ## Passo 2 — Variáveis de ambiente
 
 O Blueprint define:
-- `ISP_RH_DATABASE_URL` — ligada ao Render Postgres (via `fromDatabase`).
 - `ISP_RH_JWT_SECRET` — gerada automaticamente (`generateValue: true`).
 - `ISP_RH_ENVIRONMENT=production`
 - `ISP_RH_TIMEZONE=Africa/Luanda`
+
+`ISP_RH_DATABASE_URL` não está no Blueprint (a base `isp-rh-db` já existe): preenche-a no dashboard do serviço com a *Connection string* da base.
 
 ## Passo 3 — Deploy
 

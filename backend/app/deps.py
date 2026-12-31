@@ -94,13 +94,17 @@ def get_user_permission(db: Session, user: User, module: str, action: str) -> Pe
         Permission.user_id == user.id,
         Permission.module == module,
         Permission.action == action,
-    )
+    ).order_by(Permission.id)
     return db.execute(stmt).scalars().first()
 
 
 def allowed_department_ids(db: Session, user: User, permission: Permission | None) -> set[str] | None:
-    """None = acesso global; conjunto = apenas os departamentos autorizados."""
-    if user.is_superadmin or permission is None or permission.scope == "global":
+    """None = acesso global; conjunto = apenas os departamentos autorizados; vazio = sem acesso."""
+    if user.is_superadmin:
+        return None
+    if permission is None:
+        return set()
+    if permission.scope == "global":
         return None
     if permission.scope == "self":
         return {user.department_id} if user.department_id else set()
@@ -168,9 +172,14 @@ def log_sensitive_read(db: Session, user: User, action: str, module: str, entity
     db.commit()
 
 
+REDACTED_FIELDS = {"password_hash", "totp_secret", "token_hash"}
+
+
 def model_to_dict(obj: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for column in obj.__table__.columns:
+        if column.name in REDACTED_FIELDS:
+            continue
         value = getattr(obj, column.name)
         if isinstance(value, datetime):
             value = value.isoformat()

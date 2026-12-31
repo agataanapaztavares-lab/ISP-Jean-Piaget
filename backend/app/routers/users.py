@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..audit import record_audit
 from ..database import get_db
 from ..deps import ALL_ACTIONS, ALL_MODULES, client_info, model_to_dict, require_perm, utcnow
-from ..models import Permission, User, UserSession
+from ..models import Department, Permission, User, UserSession
 from ..schemas import PermissionDeleteIn, PermissionIn, UserCreateIn, UserUpdateIn
 from ..security import hash_password
 
@@ -45,6 +45,8 @@ def create_user(
         raise HTTPException(status_code=409, detail="Nome de utilizador já existe")
     if db.execute(select(User).where(User.email == str(payload.email).lower())).scalar_one_or_none():
         raise HTTPException(status_code=409, detail="E-mail já existe")
+    if payload.department_id is not None and db.get(Department, payload.department_id) is None:
+        raise HTTPException(status_code=422, detail="Departamento inexistente")
     obj = User(
         username=payload.username.strip(),
         full_name=payload.full_name.strip(),
@@ -76,11 +78,32 @@ def update_user(
     obj = db.get(User, user_id)
     if obj is None:
         raise HTTPException(status_code=404, detail="Utilizador não encontrado")
+    data = payload.model_dump(exclude_unset=True)
+    if "email" in data and data["email"]:
+        email = str(data["email"]).lower()
+        other = db.execute(select(User).where(User.email == email, User.id != obj.id)).scalar_one_or_none()
+        if other is not None:
+            raise HTTPException(status_code=409, detail="E-mail já existe")
+        data["email"] = email
+    if "department_id" in data and data["department_id"] is not None:
+        if db.get(Department, data["department_id"]) is None:
+            raise HTTPException(status_code=422, detail="Departamento inexistente")
+    removing_admin = obj.is_superadmin and (
+        data.get("is_superadmin") is False or data.get("is_active") is False
+    )
+    if removing_admin:
+        if obj.id == actor.id:
+            raise HTTPException(status_code=409, detail="Não pode desactivar-se ou remover o próprio perfil de Administrador Principal")
+        remaining = db.execute(select(func.count(User.id)).where(
+            User.is_superadmin.is_(True), User.is_active.is_(True), User.id != obj.id,
+        )).scalar_one()
+        if remaining == 0:
+            raise HTTPException(status_code=409, detail="O sistema deve manter pelo menos um Administrador Principal activo")
     before = model_to_dict(obj)
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    for key, value in data.items():
         if key == "password" and value:
             setattr(obj, "password_hash", hash_password(value))
-        else:
+        elif key != "password":
             setattr(obj, key, value)
     obj.updated_at = utcnow()
     if not obj.is_active:
@@ -123,12 +146,13 @@ def grant_permission(
         raise HTTPException(status_code=422, detail="Módulo ou acção inválida")
     if db.get(User, payload.user_id) is None:
         raise HTTPException(status_code=404, detail="Utilizador não encontrado")
+    # Uma permissão por (utilizador, módulo, ação): reatribuir o âmbito atualiza a linha existente,
+    # para que a última atribuição do Administrador Principal seja sempre a efetiva.
     existing = db.execute(select(Permission).where(
         Permission.user_id == payload.user_id,
         Permission.module == payload.module,
         Permission.action == payload.action,
-        Permission.scope_key == payload.scope_key,
-    )).scalar_one_or_none()
+    ).order_by(Permission.id)).scalars().first()
     before = model_to_dict(existing) if existing else None
     if existing is None:
         existing = Permission(
@@ -138,6 +162,7 @@ def grant_permission(
         db.add(existing)
     else:
         existing.scope = payload.scope
+        existing.scope_key = payload.scope_key
         existing.granted_by = actor.id
     db.flush()
     dev, ip = client_info(request)
@@ -160,13 +185,13 @@ def revoke_permission(
         Permission.user_id == payload.user_id,
         Permission.module == payload.module,
         Permission.action == payload.action,
-        Permission.scope_key == payload.scope_key,
     )
-    obj = db.execute(stmt).scalar_one_or_none()
-    if obj is None:
+    objs = db.execute(stmt).scalars().all()
+    if not objs:
         raise HTTPException(status_code=404, detail="Permissão não encontrada")
-    before = model_to_dict(obj)
-    db.delete(obj)
+    before = model_to_dict(objs[0])
+    for obj in objs:
+        db.delete(obj)
     dev, ip = client_info(request)
     record_audit(db, actor=actor, action="permissions.revoke", module="permissions", entity_type="Permission",
                  entity_id=payload.user_id, before=before, device_id=dev, ip_address=ip)

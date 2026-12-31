@@ -86,6 +86,7 @@ Para funcionar também online (API + PWA numa única URL, com base de dados Post
 - Relatório individual integrado com horários/férias e agregação (dados reais; sem dados fictícios preenchidos).
 - Relatórios agregados JSON/CSV/XLSX/PDF com filtros, permissões e auditoria.
 - Backups cifrados (Fernet + gzip) e restauro verificado com SHA-256 e `PRAGMA integrity_check`.
+- Endpoint `GET /api/schedule-presets` com escalas pré-definidas (ex.: turno por módulos com blocos de 08:00 a 22:10).
 
 ```powershell
 cd "$ROOT\backend"

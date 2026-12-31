@@ -41,6 +41,16 @@ def _db_type(url: str) -> str:
     return "postgresql" if url.startswith("postgresql") else "sqlite"
 
 
+def _pg_url(url: str) -> str:
+    """Converte URL SQLAlchemy (postgresql+psycopg://) para URL aceite por pg_dump/psql."""
+    for prefix in ("postgresql+psycopg://", "postgresql+psycopg2://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql://" + url[len(prefix):]
+    if url.startswith("postgresql+") and "://" in url:
+        return "postgresql://" + url.split("://", 1)[1]
+    return url
+
+
 def _sqlite_path(url: str) -> Path:
     # sqlite:///./data/isp_rh_dev.db ou sqlite:///C:/... (SQLAlchemy pode percent-encodar)
     from urllib.parse import unquote
@@ -70,7 +80,7 @@ def _dump_sqlite(url: str) -> bytes:
 
 def _dump_postgres(url: str) -> bytes:
     r = subprocess.run(
-        ["pg_dump", "--dbname", url, "--format=plain", "--no-owner", "--no-acl"],
+        ["pg_dump", "--dbname", _pg_url(url), "--format=plain", "--no-owner", "--no-acl"],
         capture_output=True, check=True,
     )
     return r.stdout
@@ -143,7 +153,7 @@ def restore_backup(path: Path, target_db_url: str | None = None) -> dict:
     raw, manifest = decrypt_backup(path)
     dtype = _db_type(url)
     if dtype == "postgresql":
-        r = subprocess.run(["psql", "--dbname", url, "-v", "ON_ERROR_STOP=1"], input=raw,
+        r = subprocess.run(["psql", "--dbname", _pg_url(url), "-v", "ON_ERROR_STOP=1"], input=raw,
                            capture_output=True, check=True)
         result = {"restored": True, "database_type": "postgresql", "bytes": len(raw)}
     else:

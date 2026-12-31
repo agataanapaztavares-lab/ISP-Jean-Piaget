@@ -74,7 +74,7 @@ export async function syncNow(store: OfflineStore): Promise<SyncSummary> {
             id: result.entity_id,
             version: result.version,
           } as EntityRecord);
-          store.setMeta('cursor', String(result.cursor_seq ?? Number(store.meta('cursor') || 0)));
+          // O cursor de pull só avança com o pull: avançar aqui saltaria eventos de outros clientes.
         }
       } else if (result.status === 'conflict' && local && result.server_payload) {
         conflicts.push({

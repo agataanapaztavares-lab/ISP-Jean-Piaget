@@ -15,7 +15,7 @@ from ..config import settings
 from ..database import get_db
 from ..deps import client_info, effective_license, ensure_utc, get_current_user, model_to_dict, utcnow
 from ..models import AuditEvent, PlatformLicense, User, UserSession
-from ..schemas import BootstrapIn, LoginIn, MfaDisableIn, MfaEnableIn, MfaSetupIn, MfaVerifyIn, RefreshIn
+from ..schemas import BootstrapIn, LoginIn, LogoutIn, MfaDisableIn, MfaEnableIn, MfaSetupIn, MfaVerifyIn, RefreshIn
 from ..security import (
     bootstrap_token_path,
     create_token,
@@ -60,7 +60,7 @@ def _issue_session(db: Session, user: User, device_id: str, request: Request) ->
 @router.get("/bootstrap-status")
 def bootstrap_status(db: Session = Depends(get_db)):
     count = db.execute(select(func.count(User.id))).scalar_one()
-    return {"needs_bootstrap": count == 0, "token_file": str(bootstrap_token_path()) if count == 0 else None}
+    return {"needs_bootstrap": count == 0, "token_file": bootstrap_token_path().name if count == 0 else None}
 
 
 @router.post("/bootstrap", status_code=status.HTTP_201_CREATED)
@@ -178,20 +178,37 @@ def refresh(payload: RefreshIn, request: Request, db: Session = Depends(get_db))
 
 
 @router.post("/logout")
-def logout(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    from ..security import decode_token
+def logout(request: Request, payload: LogoutIn | None = None, db: Session = Depends(get_db)):
+    """Encerra a sessão identificada pelo access token ou pelo refresh token.
+
+    Não exige access token válido: com o refresh token no corpo (ou Authorization),
+    a sessão correspondente é revogada mesmo que o access token já tenha expirado.
+    """
+    sid = None
     auth = request.headers.get("authorization", "")
-    token = auth.split(" ", 1)[1] if auth.startswith("Bearer ") else ""
-    try:
-        sid = decode_token(token).get("sid")
-    except Exception:
-        sid = None
-    if sid:
-        session = db.get(UserSession, sid)
-        if session:
-            session.revoked_at = utcnow()
+    if auth.startswith("Bearer "):
+        token = auth.split(" ", 1)[1]
+        try:
+            sid = decode_token(token).get("sid")
+        except Exception:
+            sid = None
+    if not sid and payload is not None and payload.refresh_token:
+        try:
+            decoded = decode_token(payload.refresh_token)
+            if decoded.get("typ") == "refresh":
+                sid = decoded.get("sid")
+        except Exception:
+            sid = None
+    if not sid:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessão não identificada")
+    session = db.get(UserSession, sid)
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sessão não encontrada")
+    session.revoked_at = utcnow()
+    user = db.get(User, session.user_id)
     dev, ip = client_info(request)
-    record_audit(db, actor=user, action="auth.logout", module="auth", device_id=dev, ip_address=ip)
+    record_audit(db, actor=user, action="auth.logout", module="auth", device_id=dev, ip_address=ip,
+                 after={"device_id": session.device_id, "revoked": True})
     db.commit()
     return {"detail": "Sessão encerrada"}
 
