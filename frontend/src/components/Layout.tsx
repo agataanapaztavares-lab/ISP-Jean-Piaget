@@ -33,7 +33,10 @@ export const NAV: NavItem[] = [
 ];
 
 export function Layout({ page, setPage, children }: { page: PageId; setPage: (p: PageId) => void; children: ReactNode }) {
-  const { auth, online, storeMode, pendingCount, lastSync, conflicts, notice, setNotice, sync, logout, can } = useApp();
+  const {
+    auth, online, storeMode, pendingCount, lastSync, conflicts, notice, setNotice,
+    sync, logout, can, refreshMe, permissionsLoading, permissionsError,
+  } = useApp();
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   if (!auth) return null;
@@ -82,6 +85,14 @@ export function Layout({ page, setPage, children }: { page: PageId; setPage: (p:
         </header>
         {auth.license.state !== 'active' && !auth.user.is_superadmin && (
           <div className="banner err">Licença {auth.license.state}. Funcionalidades protegidas bloqueadas; os dados permanecem intactos. Contacte o Administrador Principal.</div>
+        )}
+        {permissionsError && (
+          <div className="banner err">
+            Não foi possível actualizar as permissões: {permissionsError}.
+            {' '}<button className="link" onClick={() => void refreshMe().catch(() => undefined)} disabled={permissionsLoading}>
+              {permissionsLoading ? 'A tentar…' : 'Recarregar permissões'}
+            </button>
+          </div>
         )}
         {notice && (
           <div className={`banner ${notice.kind}`}>

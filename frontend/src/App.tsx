@@ -14,7 +14,7 @@ import { ReportsScreen } from './components/ReportsScreen';
 import { SecurityScreen } from './components/SecurityScreen';
 
 export default function App() {
-  const { auth, ready, can } = useApp();
+  const { auth, ready, can, permissionsLoading } = useApp();
   const [page, setPage] = useState<PageId>('dashboard');
   const [workerId, setWorkerId] = useState<string | null>(null);
 
@@ -29,7 +29,9 @@ export default function App() {
   const pageModule = page === 'worker-detail' ? 'workers' : pageItem?.module;
   const pageLabel = pageItem?.label || (page === 'worker-detail' ? 'Trabalhador' : 'Painel');
   if (page !== 'dashboard' && pageModule && !can(pageModule, 'read')) {
-    content = <div className="panel"><h2>{pageLabel}</h2><p className="muted">Sem permissão para esta funcionalidade.</p></div>;
+    content = permissionsLoading
+      ? <div className="panel"><h2>{pageLabel}</h2><p className="muted">A carregar permissões…</p></div>
+      : <div className="panel"><h2>{pageLabel}</h2><p className="muted">Sem permissão para esta funcionalidade.</p></div>;
   } else {
     switch (page) {
       case 'dashboard': content = <Dashboard setPage={setPage} />; break;

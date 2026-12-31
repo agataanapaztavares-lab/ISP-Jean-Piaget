@@ -88,18 +88,34 @@ def require_license(
 
 
 def get_user_permission(db: Session, user: User, module: str, action: str) -> Permission | None:
+    """Devolve a permissão efetiva. Em bases legadas com duplicados, vence a mais recente."""
     if user.is_superadmin:
         return Permission(user_id=user.id, module=module, action=action, scope="global", scope_key="*")
     stmt = select(Permission).where(
         Permission.user_id == user.id,
         Permission.module == module,
         Permission.action == action,
-    ).order_by(Permission.id)
+    ).order_by(Permission.created_at.desc(), Permission.id.desc()).limit(1)
     return db.execute(stmt).scalars().first()
 
 
+def get_user_permissions(db: Session, user: User) -> list[Permission]:
+    """Lista efetiva de permissões (uma por módulo/ação), tolerante a duplicados legados."""
+    if user.is_superadmin:
+        return []
+    stmt = select(Permission).where(Permission.user_id == user.id).order_by(
+        Permission.created_at.desc(), Permission.id.desc(),
+    )
+    effective: dict[tuple[str, str], Permission] = {}
+    for perm in db.execute(stmt).scalars():
+        key = (perm.module, perm.action)
+        if key not in effective:
+            effective[key] = perm
+    return sorted(effective.values(), key=lambda p: (p.module, p.action))
+
+
 def allowed_department_ids(db: Session, user: User, permission: Permission | None) -> set[str] | None:
-    """None = acesso global; conjunto = apenas os departamentos autorizados; vazio = sem acesso."""
+    """None = acesso a todos os departamentos; conjunto = apenas os departamentos autorizados; vazio = sem acesso."""
     if user.is_superadmin:
         return None
     if permission is None:
@@ -108,12 +124,13 @@ def allowed_department_ids(db: Session, user: User, permission: Permission | Non
         return None
     if permission.scope == "self":
         return {user.department_id} if user.department_id else set()
-    if permission.scope_key == "*":
-        return {user.department_id} if user.department_id else set()
-    ids = {part.strip() for part in permission.scope_key.split(",") if part.strip()}
-    if user.department_id:
-        ids.add(user.department_id)
-    return ids
+    if permission.scope == "department":
+        # Decisão funcional: department + "*" significa todos os departamentos.
+        if (permission.scope_key or "").strip() == "*":
+            return None
+        return {part.strip() for part in (permission.scope_key or "").split(",") if part.strip()}
+    # Âmbito desconhecido: negar por omissão (fail closed).
+    return set()
 
 
 def check_department_access(db: Session, user: User, module: str, action: str, department_id: str | None) -> None:

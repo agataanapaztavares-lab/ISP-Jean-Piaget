@@ -204,7 +204,8 @@ def test_transfer_and_generic_update_respect_department_scope(client, admin_toke
     }).json()
     for module, action in [("workers", "update"), ("sectors", "read"), ("sectors", "update")]:
         client.post("/api/permissions", headers=h, json={
-            "user_id": u["id"], "module": module, "action": action, "scope": "department",
+            "user_id": u["id"], "module": module, "action": action,
+            "scope": "department", "scope_key": d1["id"],
         })
     tok = _login(client, "scope_user")
     uh = auth(tok)
@@ -233,9 +234,15 @@ def test_sync_scope_bank_field_and_report_masking(client, admin_token, db_sessio
         "username": "synch_user", "full_name": "Sync Hard", "email": "synch.user@isp-demo.org",
         "password": "SenhaFicticiaLonga2026!", "department_id": d1["id"],
     }).json()
-    for module, action in [("workers", "read"), ("workers", "update"), ("sync", "read"), ("sync", "create")]:
+    for module, action in [("workers", "read"), ("workers", "update")]:
         client.post("/api/permissions", headers=h, json={
-            "user_id": u["id"], "module": module, "action": action, "scope": "department",
+            "user_id": u["id"], "module": module, "action": action,
+            "scope": "department", "scope_key": d1["id"],
+        })
+    for action in ("read", "create"):
+        client.post("/api/permissions", headers=h, json={
+            "user_id": u["id"], "module": "sync", "action": action,
+            "scope": "global", "scope_key": "*",
         })
     tok = _login(client, "synch_user")
     uh = auth(tok)
@@ -252,11 +259,15 @@ def test_sync_scope_bank_field_and_report_masking(client, admin_token, db_sessio
     }).json()
     for module, action in [
         ("workers", "read"), ("workers", "update"), ("workers", "read_sensitive"), ("workers", "bank_read"),
-        ("sync", "create"),
     ]:
         client.post("/api/permissions", headers=h, json={
-            "user_id": ub["id"], "module": module, "action": action, "scope": "department",
+            "user_id": ub["id"], "module": module, "action": action,
+            "scope": "department", "scope_key": d1["id"],
         })
+    client.post("/api/permissions", headers=h, json={
+        "user_id": ub["id"], "module": "sync", "action": "create",
+        "scope": "global", "scope_key": "*",
+    })
     tok_b = _login(client, "synch_bank")
     pushed = client.post("/api/sync/push", headers=auth(tok_b), json={"events": [{
         "event_id": "syh-bank-0002", "entity": "workers", "operation": "update",

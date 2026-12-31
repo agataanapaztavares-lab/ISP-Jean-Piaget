@@ -54,26 +54,52 @@ export function UsersScreen() {
   );
 }
 
+interface DeptRow { id: string; code: string; name: string; is_active: boolean; }
+
 export function PermissionsScreen() {
   const { custom, setNotice, refreshMe } = useApp();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [perms, setPerms] = useState<PermRow[]>([]);
+  const [departments, setDepartments] = useState<DeptRow[]>([]);
   const [catalog, setCatalog] = useState<{ modules: string[]; actions: string[]; scopes: string[] }>({ modules: [], actions: [], scopes: [] });
- const [form, setForm] = useState({ user_id: '', module: 'workers', action: 'read', scope: 'department', scope_key: '*' });
+  const [form, setForm] = useState({ user_id: '', module: 'workers', action: 'read', scope: 'department' });
+  const [deptIds, setDeptIds] = useState<string[]>([]);
+  const [allDepts, setAllDepts] = useState(false);
 
   const load = useCallback(async () => {
-    const [u, p, c] = await Promise.all([
+    const [u, p, c, d] = await Promise.all([
       custom<UserRow[]>('/api/users'), custom<PermRow[]>('/api/permissions'),
       custom<{ modules: string[]; actions: string[]; scopes: string[] }>('/api/permissions/catalog'),
+      custom<DeptRow[]>('/api/departments?include_inactive=true'),
     ]);
-    setUsers(u.filter((x) => !x.is_superadmin)); setPerms(p); setCatalog(c);
+    setUsers(u.filter((x) => !x.is_superadmin)); setPerms(p); setCatalog(c); setDepartments(d);
   }, [custom]);
   useEffect(() => { void load(); }, [load]);
 
+  const deptLabel = (id: string) => {
+    const d = departments.find((x) => x.id === id);
+    return d ? `${d.code} — ${d.name}` : id.slice(0, 8);
+  };
+  const effectiveKey = form.scope === 'global' || form.scope === 'self' || allDepts
+    ? '*'
+    : deptIds.join(',');
+  const canGrant = Boolean(form.user_id && form.module && form.action && effectiveKey);
+
+  function changeScope(scope: string) {
+    setForm({ ...form, scope });
+    if (scope !== 'department') { setDeptIds([]); setAllDepts(false); }
+  }
+
+  function toggleDept(id: string) {
+    setAllDepts(false);
+    setDeptIds((current) => current.includes(id) ? current.filter((x) => x !== id) : [...current, id]);
+  }
+
   async function grant(e: React.FormEvent) {
     e.preventDefault();
+    if (!canGrant) return;
     try {
-      await custom('/api/permissions', 'POST', form);
+      await custom('/api/permissions', 'POST', { ...form, scope_key: effectiveKey });
       setNotice({ kind: 'ok', text: 'Permissão atribuída e auditada.' });
       await load();
       await refreshMe();
@@ -88,33 +114,75 @@ export function PermissionsScreen() {
     } catch (err) { setNotice({ kind: 'err', text: String(err) }); }
   }
 
+  function scopeLabel(p: PermRow) {
+    if (p.scope === 'global') return 'Global — todos os departamentos';
+    if (p.scope === 'self') return 'Próprio departamento';
+    if (p.scope_key === '*') return 'Departamental — todos os departamentos (*)';
+    return `Departamental — ${p.scope_key.split(',').map((id) => deptLabel(id.trim())).join('; ')}`;
+  }
+
   return (
     <div className="panel">
       <h2>Permissões individuais</h2>
-      <p className="small muted">Âmbito: <code>global</code> (todos), <code>department</code> (departamento do utilizador), <code>self</code>. Validação integral no backend.</p>
-      <form className="inline-form" onSubmit={(e) => void grant(e)}>
-        <select value={form.user_id} required onChange={(e) => setForm({ ...form, user_id: e.target.value })}>
-          <option value="">Utilizador…</option>
-          {users.map((u) => <option key={u.id} value={u.id}>{u.username} ({u.full_name})</option>)}
-        </select>
-        <select value={form.module} onChange={(e) => setForm({ ...form, module: e.target.value })}>
-          {catalog.modules.map((m) => <option key={m} value={m}>{m}</option>)}
-        </select>
-        <select value={form.action} onChange={(e) => setForm({ ...form, action: e.target.value })}>
-          {catalog.actions.map((a) => <option key={a} value={a}>{a}</option>)}
-        </select>
-        <select value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })}>
-          {catalog.scopes.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <input placeholder="scope_key (* ou IDs)" value={form.scope_key} onChange={(e) => setForm({ ...form, scope_key: e.target.value })} />
-        <button className="btn primary">Atribuir</button>
+      <p className="small muted">
+        <b>Global</b>: todos os departamentos. <b>Departamento específico</b>: apenas os departamentos marcados
+        (utilizadores sem departamento só acedem se forem marcados departamentos concretos).
+        <b> Próprio departamento</b>: apenas o departamento associado ao utilizador. O backend valida sempre.
+      </p>
+      <form className="form-stack" onSubmit={(e) => void grant(e)}>
+        <div className="inline-form">
+          <select value={form.user_id} required onChange={(e) => setForm({ ...form, user_id: e.target.value })}>
+            <option value="">Utilizador…</option>
+            {users.map((u) => {
+              const dep = u.department_id ? deptLabel(u.department_id) : 'sem departamento';
+              return <option key={u.id} value={u.id}>{u.username} ({u.full_name}) · {dep}</option>;
+            })}
+          </select>
+          <select value={form.module} onChange={(e) => setForm({ ...form, module: e.target.value })}>
+            {catalog.modules.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <select value={form.action} onChange={(e) => setForm({ ...form, action: e.target.value })}>
+            {catalog.actions.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <select value={form.scope} onChange={(e) => changeScope(e.target.value)} aria-label="Âmbito da permissão">
+            <option value="department">Departamento específico</option>
+            <option value="global">Global — todos os departamentos</option>
+            <option value="self">Próprio departamento</option>
+          </select>
+        </div>
+        {form.scope === 'global' && (
+          <div className="warn small"><b>Acesso global:</b> este utilizador verá dados de <b>todos os departamentos</b>.</div>
+        )}
+        {form.scope === 'self' && (
+          <div className="small muted">Acesso limitado ao departamento associado ao utilizador; se não tiver departamento, não terá acesso departamental.</div>
+        )}
+        {form.scope === 'department' && (
+          <div className="card">
+            <label className="small">
+              <input type="checkbox" checked={allDepts} onChange={(e) => { setAllDepts(e.target.checked); if (e.target.checked) setDeptIds([]); }} />
+              {' '}<b>Todos os departamentos (scope_key=*)</b> — acesso departamental total
+            </label>
+            <div className="small muted" style={{ margin: '6px 0' }}>Ou seleccione um ou mais departamentos específicos:</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              {departments.map((d) => (
+                <label key={d.id} className="small" style={{ opacity: allDepts ? 0.55 : 1 }}>
+                  <input type="checkbox" checked={deptIds.includes(d.id)} disabled={allDepts} onChange={() => toggleDept(d.id)} />
+                  {' '}{d.code} — {d.name}{!d.is_active ? ' (inactivo)' : ''}
+                </label>
+              ))}
+              {departments.length === 0 && <span className="small muted">Sem departamentos disponíveis.</span>}
+            </div>
+            {!allDepts && deptIds.length === 0 && <div className="small muted" style={{ marginTop: 6 }}>Seleccione pelo menos um departamento para atribuir.</div>}
+          </div>
+        )}
+        <div><button className="btn primary" disabled={!canGrant}>Atribuir</button></div>
       </form>
       <div className="table-wrap">
         <table><thead><tr><th>Utilizador</th><th>Módulo</th><th>Operação</th><th>Âmbito</th><th>Chave</th><th></th></tr></thead>
           <tbody>{perms.length === 0 && <tr><td colSpan={6} className="muted">Sem permissões individuais atribuídas.</td></tr>}
             {perms.map((p) => <tr key={p.id}>
               <td>{users.find((u) => u.id === p.user_id)?.username || p.user_id.slice(0, 8)}</td>
-              <td>{p.module}</td><td>{p.action}</td><td>{p.scope}</td><td>{p.scope_key}</td>
+              <td>{p.module}</td><td>{p.action}</td><td>{scopeLabel(p)}</td><td>{p.scope_key}</td>
               <td><button className="link danger" onClick={() => void revoke(p)}>Revogar</button></td>
             </tr>)}</tbody></table>
       </div>

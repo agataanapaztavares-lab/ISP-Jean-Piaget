@@ -71,6 +71,10 @@ export async function apiFetch<T = unknown>(
       const body = await res.json();
       detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
     } catch { /* manter mensagem genérica */ }
+    if (res.status === 403 && typeof window !== 'undefined') {
+      // Pode ter sido uma permissão revogada noutra sessão: pedir recarga de /me.
+      window.dispatchEvent(new Event('isp-rh-permissions-refresh'));
+    }
     throw new ApiError(res.status, detail);
   }
   if (res.status === 204) return undefined as T;

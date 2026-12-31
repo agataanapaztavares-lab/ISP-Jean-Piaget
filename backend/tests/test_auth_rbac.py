@@ -68,7 +68,7 @@ def test_department_scope_and_sensitive_fields(client, admin_token):
     for action in ("read", "create", "update", "delete"):
         r = client.post("/api/permissions", headers=auth(admin_token), json={
             "user_id": u["id"], "module": "workers", "action": action,
-            "scope": "department", "scope_key": "*",
+            "scope": "department", "scope_key": d1["id"],
         })
         assert r.status_code == 201, r.text
     token = client.post("/api/auth/login", json={
@@ -94,14 +94,15 @@ def test_department_scope_and_sensitive_fields(client, admin_token):
     # Não pode gerir utilizadores nem permissões
     assert client.get("/api/users", headers=auth(token)).status_code == 403
     assert client.post("/api/permissions", headers=auth(token), json={
-        "user_id": u["id"], "module": "workers", "action": "read_sensitive", "scope": "global",
+        "user_id": u["id"], "module": "workers", "action": "read_sensitive",
+        "scope": "global", "scope_key": "*",
     }).status_code == 403
 
     # Após concessão explícita de read_sensitive + bank_read (pelo Admin), campos ficam visíveis
     for action in ("read_sensitive", "bank_read"):
         grant = client.post("/api/permissions", headers=auth(admin_token), json={
             "user_id": u["id"], "module": "workers", "action": action,
-            "scope": "department", "scope_key": "*",
+            "scope": "department", "scope_key": d1["id"],
         })
         assert grant.status_code == 201
     visible = client.get(f"/api/workers/{w['id']}", headers=auth(token)).json()

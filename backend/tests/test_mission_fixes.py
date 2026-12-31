@@ -85,10 +85,10 @@ def test_reassigned_permission_scope_is_effective(client, admin_token):
     # Com âmbito global vê os dois departamentos
     vis = client.get("/api/workers", headers=auth(token)).json()
     assert sorted(w["employee_no"] for w in vis) == ["W1", "W2"]
-    # Reatribuir para department (âmbito do próprio utilizador)
+    # Reatribuir para department específico (D1)
     r = client.post("/api/permissions", headers=auth(admin_token), json={
         "user_id": u["id"], "module": "workers", "action": "read",
-        "scope": "department", "scope_key": "*",
+        "scope": "department", "scope_key": d1["id"],
     })
     assert r.status_code == 201, r.text
     vis = client.get("/api/workers", headers=auth(token)).json()
@@ -169,9 +169,9 @@ def test_no_permission_blocks_data_on_dashboard_alerts_and_sync(client, admin_to
     changes = client.get("/api/sync/pull", headers=auth(tok), params={"since": 0}).json()["changes"]
     assert all(c["entity"] != "workers" for c in changes), changes
 
-    # Reatribuir workers:read para department (D1) passa a mostrar apenas W1 no painel e no bootstrap
+    # Reatribuir workers:read para department específico (D1) passa a mostrar apenas W1 no painel e no bootstrap
     client.post("/api/permissions", headers=auth(admin_token), json={
-        "user_id": u["id"], "module": "workers", "action": "read", "scope": "department", "scope_key": "*",
+        "user_id": u["id"], "module": "workers", "action": "read", "scope": "department", "scope_key": d1["id"],
     })
     assert client.get("/api/dashboard", headers=auth(tok)).json()["total_workers"] == 1
     boot2 = client.get("/api/sync/bootstrap", headers=auth(tok)).json()

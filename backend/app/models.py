@@ -55,7 +55,8 @@ class Permission(Base):
     """Permissão individual por utilizador, módulo, operação e âmbito departamental."""
 
     __tablename__ = "permissions"
-    __table_args__ = (UniqueConstraint("user_id", "module", "action", "scope_key", name="uq_permission"),)
+    # Uma única permissão efetiva por (utilizador, módulo, ação); o âmbito é reatribuído na mesma linha.
+    __table_args__ = (UniqueConstraint("user_id", "module", "action", name="uq_permission"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)

@@ -74,8 +74,9 @@ class PermissionIn(StrictModel):
     user_id: str
     module: str
     action: str
-    scope: Literal["global", "department", "self"] = "department"
-    scope_key: str = "*"
+    # O âmbito é obrigatório; em department o scope_key tem de ser explícito ('*' ou IDs).
+    scope: Literal["global", "department", "self"]
+    scope_key: str | None = Field(default=None, max_length=80)
 
 
 class PermissionDeleteIn(StrictModel):

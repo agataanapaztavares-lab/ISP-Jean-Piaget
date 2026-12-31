@@ -20,6 +20,35 @@ def _assert_superadmin(user: User):
         raise HTTPException(status_code=403, detail="Operação reservada ao Administrador Principal")
 
 
+def _normalize_scope(db: Session, scope: str, raw_key: str | None) -> tuple[str, str]:
+    """Valida e normaliza o âmbito. Nunca infere acesso global a partir de campos vazios."""
+    key = (raw_key or "").strip()
+    if scope == "global":
+        if key not in ("*", ""):
+            raise HTTPException(status_code=422, detail="Âmbito global exige scope_key='*'")
+        return "global", "*"
+    if scope == "self":
+        if key not in ("*", ""):
+            raise HTTPException(status_code=422, detail="Âmbito self exige scope_key='*'")
+        return "self", "*"
+    if scope == "department":
+        if not key:
+            raise HTTPException(status_code=422, detail="Indique pelo menos um departamento ou scope_key='*'")
+        if key == "*":
+            return "department", "*"
+        ids = sorted({part.strip() for part in key.split(",") if part.strip()})
+        if not ids:
+            raise HTTPException(status_code=422, detail="Indique pelo menos um departamento ou scope_key='*'")
+        found = set(db.execute(select(Department.id).where(
+            Department.id.in_(ids), Department.deleted_at.is_(None),
+        )).scalars().all())
+        missing = [dep_id for dep_id in ids if dep_id not in found]
+        if missing:
+            raise HTTPException(status_code=422, detail=f"Departamento inexistente: {', '.join(missing)}")
+        return "department", ",".join(ids)
+    raise HTTPException(status_code=422, detail="Âmbito inválido")
+
+
 @router.get("/users")
 def list_users(
     ctx: tuple[User, Permission | None] = Depends(require_perm("users", "read")),
@@ -123,8 +152,19 @@ def list_permissions(
 ):
     actor, _ = ctx
     _assert_superadmin(actor)
-    rows = db.execute(select(Permission).order_by(Permission.user_id, Permission.module, Permission.action)).scalars()
-    return [model_to_dict(p) for p in rows]
+    rows = db.execute(select(Permission).order_by(
+        Permission.user_id, Permission.module, Permission.action,
+        Permission.created_at.desc(), Permission.id.desc(),
+    )).scalars()
+    effective = []
+    seen: set[tuple[str, str, str]] = set()
+    for perm in rows:
+        key = (perm.user_id, perm.module, perm.action)
+        if key in seen:
+            continue
+        seen.add(key)
+        effective.append(model_to_dict(perm))
+    return effective
 
 
 @router.get("/permissions/catalog")
@@ -146,23 +186,29 @@ def grant_permission(
         raise HTTPException(status_code=422, detail="Módulo ou acção inválida")
     if db.get(User, payload.user_id) is None:
         raise HTTPException(status_code=404, detail="Utilizador não encontrado")
-    # Uma permissão por (utilizador, módulo, ação): reatribuir o âmbito atualiza a linha existente,
-    # para que a última atribuição do Administrador Principal seja sempre a efetiva.
-    existing = db.execute(select(Permission).where(
+    scope, scope_key = _normalize_scope(db, payload.scope, payload.scope_key)
+    # Uma permissão efetiva por (utilizador, módulo, ação): reatribuir o âmbito atualiza a linha
+    # mais recente e consolida duplicados legados sem perder o registo de auditoria.
+    rows = db.execute(select(Permission).where(
         Permission.user_id == payload.user_id,
         Permission.module == payload.module,
         Permission.action == payload.action,
-    ).order_by(Permission.id)).scalars().first()
+    ).order_by(Permission.created_at.desc(), Permission.id.desc())).scalars().all()
+    existing = rows[0] if rows else None
     before = model_to_dict(existing) if existing else None
+    for duplicate in rows[1:]:
+        db.delete(duplicate)
+    if len(rows) > 1:
+        db.flush()
     if existing is None:
         existing = Permission(
             user_id=payload.user_id, module=payload.module, action=payload.action,
-            scope=payload.scope, scope_key=payload.scope_key, granted_by=actor.id,
+            scope=scope, scope_key=scope_key, granted_by=actor.id,
         )
         db.add(existing)
     else:
-        existing.scope = payload.scope
-        existing.scope_key = payload.scope_key
+        existing.scope = scope
+        existing.scope_key = scope_key
         existing.granted_by = actor.id
     db.flush()
     dev, ip = client_info(request)

@@ -215,12 +215,9 @@ def logout(request: Request, payload: LogoutIn | None = None, db: Session = Depe
 
 @router.get("/me")
 def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    from ..deps import effective_license, get_user_permission, ALL_ACTIONS, ALL_MODULES
+    from ..deps import effective_license, get_user_permissions, ALL_ACTIONS, ALL_MODULES
     lic, state = effective_license(db)
-    perms = []
-    if not user.is_superadmin:
-        from ..models import Permission
-        perms = [model_to_dict(p) for p in db.execute(select(Permission).where(Permission.user_id == user.id)).scalars()]
+    perms = [model_to_dict(p) for p in get_user_permissions(db, user)]
     return {
         "user": {**model_to_dict(user), "mfa_enabled": user.mfa_enabled},
         "is_superadmin": user.is_superadmin,

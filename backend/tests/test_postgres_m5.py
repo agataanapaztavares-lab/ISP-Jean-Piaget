@@ -115,6 +115,122 @@ def test_postgres_concurrent_unique_constraints(pg_client):
     assert results.count("ok") == 1 and results.count("conflict") == 3
 
 
+def test_postgres_rbac_scopes_sessions_revocation_and_persistence(pg_client):
+    """RBAC real em PostgreSQL: âmbitos, login/logout/refresh, revogação e persistência."""
+    client, engine, Session = pg_client
+    b = client.post("/api/auth/bootstrap", json={
+        "bootstrap_token": "pg-bootstrap-token", "username": "pg_rbac_admin", "full_name": "Admin RBAC PG",
+        "email": "pg.rbac.admin@isp-demo.org", "password": "SenhaFicticiaLonga2026!",
+    })
+    assert b.status_code == 201, b.text
+    admin = b.json()["access_token"]
+    h = {"Authorization": f"Bearer {admin}"}
+
+    d1 = client.post("/api/departments", headers=h, json={"code": "PRB1", "name": "RBAC PG 1"}).json()
+    d2 = client.post("/api/departments", headers=h, json={"code": "PRB2", "name": "RBAC PG 2"}).json()
+    for code, dep in (("PRBW1", d1), ("PRBW2", d2)):
+        r = client.post("/api/workers", headers=h, json={
+            "employee_no": code, "full_name": f"Fictício {code}", "sex": "M",
+            "department_id": dep["id"], "id_number": f"BI-{code}",
+        })
+        assert r.status_code == 201, r.text
+
+    def create_user(username: str, department_id=None):
+        r = client.post("/api/users", headers=h, json={
+            "username": username, "full_name": f"Utilizador {username}",
+            "email": f"{username}@isp-demo.org", "password": "SenhaFicticiaLonga2026!",
+            "department_id": department_id,
+        })
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def grant(user_id, action, scope, key):
+        r = client.post("/api/permissions", headers=h, json={
+            "user_id": user_id, "module": "workers", "action": action,
+            "scope": scope, "scope_key": key,
+        })
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def login(username):
+        r = client.post("/api/auth/login", json={"username": username, "password": "SenhaFicticiaLonga2026!"})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    # 1) Utilizador sem departamento com acesso global: vê os dois departamentos.
+    u_global = create_user("pg_global")
+    g_global = grant(u_global["id"], "read", "global", "*")
+    t_global = login("pg_global")
+    me_g = client.get("/api/auth/me", headers={"Authorization": f"Bearer {t_global['access_token']}"})
+    assert me_g.status_code == 200
+    assert any(p["id"] == g_global["id"] and p["scope"] == "global" for p in me_g.json()["permissions"])
+    rows_g = client.get("/api/workers", headers={"Authorization": f"Bearer {t_global['access_token']}"}).json()
+    assert sorted(w["employee_no"] for w in rows_g) == ["PRBW1", "PRBW2"]
+
+    # 2) Departamento específico: restringe ao departamento indicado.
+    u_spec = create_user("pg_spec", department_id=d2["id"])
+    grant(u_spec["id"], "read", "department", d1["id"])
+    t_spec = login("pg_spec")
+    rows_s = client.get("/api/workers", headers={"Authorization": f"Bearer {t_spec['access_token']}"})
+    assert rows_s.status_code == 200
+    assert [w["employee_no"] for w in rows_s.json()] == ["PRBW1"]
+
+    # 3) department + "*" = todos os departamentos.
+    u_all = create_user("pg_all")
+    grant(u_all["id"], "read", "department", "*")
+    t_all = login("pg_all")
+    rows_all = client.get("/api/workers", headers={"Authorization": f"Bearer {t_all['access_token']}"}).json()
+    assert sorted(w["employee_no"] for w in rows_all) == ["PRBW1", "PRBW2"]
+
+    # 4) Refresh do token mantém permissões e acesso real.
+    rf = client.post("/api/auth/refresh", json={"refresh_token": t_global["refresh_token"]})
+    assert rf.status_code == 200, rf.text
+    refreshed = rf.json()
+    me_r = client.get("/api/auth/me", headers={"Authorization": f"Bearer {refreshed['access_token']}"})
+    assert me_r.status_code == 200 and any(p["id"] == g_global["id"] for p in me_r.json()["permissions"])
+    assert client.get("/api/workers", headers={"Authorization": f"Bearer {refreshed['access_token']}"}).status_code == 200
+
+    # 5) Logout + novo login preserva permissões.
+    out = client.post("/api/auth/logout", json={"refresh_token": refreshed["refresh_token"]})
+    assert out.status_code == 200, out.text
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {refreshed['access_token']}"}).status_code == 401
+    t_relogin = login("pg_global")
+    assert any(
+        p["id"] == g_global["id"]
+        for p in client.get("/api/auth/me", headers={"Authorization": f"Bearer {t_relogin['access_token']}"}).json()["permissions"]
+    )
+    assert client.get("/api/workers", headers={"Authorization": f"Bearer {t_relogin['access_token']}"}).status_code == 200
+
+    # 6) Revogação durante sessão ativa é aplicada imediatamente no backend.
+    rev = client.request("DELETE", "/api/permissions", headers=h, json={
+        "user_id": u_global["id"], "module": "workers", "action": "read", "scope_key": "*",
+    })
+    assert rev.status_code == 200, rev.text
+    assert client.get("/api/workers", headers={"Authorization": f"Bearer {t_relogin['access_token']}"}).status_code == 403
+    t_after = login("pg_global")
+    assert client.get("/api/workers", headers={"Authorization": f"Bearer {t_after['access_token']}"}).status_code == 403
+
+    # 7) Persistência PostgreSQL confirmada diretamente na tabela.
+    with Session() as db:
+        from app.models import Permission
+        from sqlalchemy import select
+        row = db.execute(select(Permission).where(
+            Permission.user_id == u_spec["id"], Permission.module == "workers", Permission.action == "read",
+        )).scalar_one()
+        assert row.scope == "department" and row.scope_key == d1["id"]
+        assert db.query(Permission).filter(Permission.user_id == u_global["id"]).count() == 0
+
+        # A restrição única (user_id, module, action) impede duplicados mesmo com scope_key diferente.
+        from app.models import new_uuid
+        db.add(Permission(
+            id=new_uuid(), user_id=u_spec["id"], module="workers", action="read",
+            scope="global", scope_key="*",
+        ))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+
+
 def test_postgres_concurrent_sync_events_cursor(pg_client):
     client, engine, Session = pg_client
     b = client.post("/api/auth/bootstrap", json={

@@ -84,7 +84,8 @@ def test_sync_scope_and_sensitive_filtering(client, admin_token):
     }).json()
     for action in ("read", "create", "update", "delete"):
         client.post("/api/permissions", headers=auth(admin_token), json={
-            "user_id": u["id"], "module": "workers", "action": action, "scope": "department",
+            "user_id": u["id"], "module": "workers", "action": action,
+            "scope": "department", "scope_key": d1["id"],
         })
     client.post("/api/permissions", headers=auth(admin_token), json={
         "user_id": u["id"], "module": "sync", "action": "read", "scope": "global",

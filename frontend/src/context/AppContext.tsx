@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, apiFetch, loadTokens, saveTokens } from '../api';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ApiError, api, apiFetch, loadTokens, saveTokens } from '../api';
 import { initOfflineDb, type OfflineStore } from '../offline/sqlite';
 import { syncNow, type SyncSummary } from '../offline/syncEngine';
 import type { AuthState, EntityName, EntityRecord, SyncConflict, Tokens } from '../types';
@@ -19,6 +19,8 @@ interface AppContextValue {
   bootstrap: (data: { bootstrap_token: string; username: string; full_name: string; email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
+  permissionsLoading: boolean;
+  permissionsError: string | null;
   sync: () => Promise<SyncSummary | null>;
   can: (module: string, action: string) => boolean;
   list: (entity: EntityName, includeInactive?: boolean) => Promise<EntityRecord[]>;
@@ -63,6 +65,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lastSync, setLastSync] = useState<SyncSummary | null>(null);
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const [notice, setNotice] = useState<AppContextValue['notice']>(null);
+  const [permissionsLoading, setPermissionsLoading] = useState(false);
+  const [permissionsError, setPermissionsError] = useState<string | null>(null);
+  const refreshSeq = useRef(0);
 
   useEffect(() => {
     const up = () => setOnline(true);
@@ -85,28 +90,78 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshMe = useCallback(async () => {
-    if (!loadTokens()) { setAuth(null); return; }
+    const seq = ++refreshSeq.current;
+    if (!loadTokens()) {
+      setAuth(null);
+      setPermissionsLoading(false);
+      setPermissionsError(null);
+      return;
+    }
+    setPermissionsLoading(true);
     try {
       const me = await api.get<AuthState>('/api/auth/me');
+      if (seq !== refreshSeq.current || !loadTokens()) return;
       setAuth(me);
-    } catch {
-      saveTokens(null);
-      setAuth(null);
+      setPermissionsError(null);
+    } catch (err) {
+      if (seq !== refreshSeq.current) return;
+      if (err instanceof ApiError && err.status === 401) {
+        saveTokens(null);
+        setAuth(null);
+        setPermissionsError(null);
+      } else {
+        // Falha transitória/rede: não encerrar a sessão; manter estado e permitir repetir.
+        setPermissionsError(err instanceof Error ? err.message : String(err));
+      }
+      throw err;
+    } finally {
+      if (seq === refreshSeq.current) setPermissionsLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!ready) return;
-    if (loadTokens()) void refreshMe();
+    if (loadTokens()) void refreshMe().catch(() => undefined);
   }, [ready, refreshMe]);
 
-  const applyTokens = useCallback((tokens: Tokens) => {
+  // Revogações são aplicadas no backend de imediato; o frontend actualiza
+  // periodicamente e ao recuperar foco/visibilidade para reflectir o estado real.
+  useEffect(() => {
+    if (!ready || !auth) return;
+    const reload = () => {
+      if (!navigator.onLine || !loadTokens()) return;
+      void refreshMe().catch(() => undefined);
+    };
+    const onVisibility = () => { if (document.visibilityState === 'visible') reload(); };
+    const onDenied = () => reload();
+    const timer = window.setInterval(reload, 30000);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', reload);
+    window.addEventListener('isp-rh-permissions-refresh', onDenied);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', reload);
+      window.removeEventListener('isp-rh-permissions-refresh', onDenied);
+    };
+  }, [ready, auth?.user.id, refreshMe]);
+
+  const applyTokens = useCallback(async (tokens: Tokens): Promise<boolean> => {
     saveTokens(tokens);
+    refreshSeq.current += 1;
+    setPermissionsError(null);
+    setPermissionsLoading(true);
     setAuth({
       user: tokens.user, permissions: [], license: { state: 'active' },
       available_modules: [], available_actions: [], timezone: 'Africa/Luanda',
     });
-    void refreshMe();
+    try {
+      await refreshMe();
+      return Boolean(loadTokens());
+    } catch {
+      // Sessão mantida, mas permissões ainda não carregadas; o banner permite repetir.
+      return false;
+    }
   }, [refreshMe]);
 
   const login = useCallback(async (username: string, password: string) => {
@@ -115,23 +170,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     if ('mfa_required' in res && res.mfa_required) return { mfa_required: true, mfa_ticket: res.mfa_ticket };
     const tokens = res as Tokens;
-    applyTokens(tokens);
-    setNotice({ kind: 'ok', text: `Sessão iniciada: ${tokens.user.full_name}` });
+    const loaded = await applyTokens(tokens);
+    if (loaded) {
+      setNotice({ kind: 'ok', text: `Sessão iniciada: ${tokens.user.full_name}` });
+    } else {
+      setNotice({ kind: 'warn', text: `Sessão iniciada, mas as permissões não foram carregadas: ${tokens.user.full_name}` });
+    }
   }, [applyTokens, store]);
 
   const verifyMfa = useCallback(async (mfa_ticket: string, code: string, device_id: string) => {
     const tokens = await api.post<Tokens>('/api/auth/mfa/verify', { mfa_ticket, code, device_id });
-    applyTokens(tokens);
-    setNotice({ kind: 'ok', text: `Sessão iniciada com MFA: ${tokens.user.full_name}` });
+    const loaded = await applyTokens(tokens);
+    if (loaded) {
+      setNotice({ kind: 'ok', text: `Sessão iniciada com MFA: ${tokens.user.full_name}` });
+    } else {
+      setNotice({ kind: 'warn', text: `Sessão iniciada com MFA, mas as permissões não foram carregadas: ${tokens.user.full_name}` });
+    }
   }, [applyTokens]);
 
   const bootstrap = useCallback(async (data: Parameters<AppContextValue['bootstrap']>[0]) => {
     const tokens = await api.post<Tokens>('/api/auth/bootstrap', data);
-    applyTokens(tokens);
-    setNotice({ kind: 'ok', text: 'Administrador Principal criado com licença de demonstração de 7 dias.' });
+    const loaded = await applyTokens(tokens);
+    if (loaded) {
+      setNotice({ kind: 'ok', text: 'Administrador Principal criado com licença de demonstração de 7 dias.' });
+    } else {
+      setNotice({ kind: 'warn', text: 'Administrador Principal criado, mas as permissões não foram carregadas.' });
+    }
   }, [applyTokens]);
 
   const logout = useCallback(async () => {
+    refreshSeq.current += 1;
     try {
       const tokens = loadTokens();
       // Envia o refresh token para que o servidor revogue a sessão mesmo
@@ -140,6 +208,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch { /* logout local mesmo offline */ }
     saveTokens(null);
     setAuth(null);
+    setPermissionsLoading(false);
+    setPermissionsError(null);
     setConflicts([]);
     if (store) await store.clear();
     setPendingCount(0);
@@ -259,7 +329,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider value={{
       auth, ready, online, storeMode, pendingCount, lastSync, conflicts, notice, setNotice,
-      login, verifyMfa, bootstrap, logout, refreshMe, sync, can, list, save, remove, custom, download,
+      login, verifyMfa, bootstrap, logout, refreshMe, permissionsLoading, permissionsError,
+      sync, can, list, save, remove, custom, download,
     }}>
       {children}
     </AppContext.Provider>
